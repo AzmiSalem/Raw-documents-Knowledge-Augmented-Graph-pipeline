@@ -1,0 +1,81 @@
+version: "3.9"
+
+services:
+  # ---------- core infrastructure ---------- #
+  neo4j:
+    image: docker.io/library/neo4j:5
+    environment:
+      - NEO4J_AUTH=neo4j/password
+    ports: [ "7474:7474", "7687:7687" ]
+    volumes:
+      - neo4j-data:/data
+
+  local-llm:
+    image: docker.io/localai/localai:latest-aio-cpu          # ~170 MB image, no build step
+    container_name: local-llm
+    ports:
+      - "8008:8080"          # host:container  (LocalAI listens on :8080)
+    environment:
+      # Download & register a < 1 B model on first boot
+      - MODEL_URL=https://huggingface.co/sshleifer/tiny-gpt2/resolve/main/pytorch_model.bin
+      - MODEL_TYPE=gpt2            # instruct LocalAI which loader to use
+      - MODEL_NAME=tiny-gpt2
+      - THREADS=2                  # adjust to your CPU
+      # Expose “free” auth key so the rest of the stack can call it
+      - OPENAI_API_KEY=sk-1234567890abcdef
+    volumes:
+      # LocalAI stores converted GGUF here.  Keeps layers cached between runs.
+      - ./models:/models
+
+  dockling:
+    image: quay.io/docling-project/docling-serve-cpu:latest
+    ports: [ "8000:8000" ]
+
+  # ---------- micro-services ---------- #
+  orchestrator-service:
+    build: ./orchestrator_service
+    environment:
+      - DOCKLING_URL=http://dockling:8000
+      - TRANSLATE_URL=http://translation-service:8001
+      - NLP_URL=http://nlp-service:8002
+      - RELATION_URL=http://relation-service:8003
+      - QUERY_URL=http://query-service:8004
+    ports: [ "8010:8000" ]     # external gateway
+
+  translation-service:
+    build: ./translation_service
+    ports: [ "8001:8000" ]
+    environment:
+      - OPENAI_API_KEY=sk-1234567890abcdef
+      - OPENAI_BASE_URL=http://local-llm:8008/v1
+
+  nlp-service:
+    build: ./nlp_service
+    ports: [ "8002:8000" ]
+    environment:
+      - SPACY_MODEL=en_core_web_lg
+
+  relation-service:
+    build: ./relation_service
+    ports: [ "8003:8000" ]
+    environment:
+      - NEO4J_URL=bolt://neo4j:7687
+      - NEO4J_USER=neo4j
+      - NEO4J_PASSWORD=password
+      - OPENAI_BASE_URL=http://local-llm:8008/v1
+    depends_on:
+      neo4j
+
+  query-service:
+    build: ./query_service
+    ports: [ "8004:8000" ]
+    environment:
+      - NEO4J_URL=bolt://neo4j:7687
+      - NEO4J_USER=neo4j
+      - NEO4J_PASSWORD=password
+      - OPENAI_BASE_URL=http://local-llm:8008/v1
+      - OPENAI_API_KEY=sk-1234567890abcdef
+
+volumes:
+  neo4j-data:
+

@@ -1,0 +1,35 @@
+version: "3.9"
+
+services:
+  neo4j:
+    image: docker.io/neo4j:5.20                        # any 5.x/4.x tag works
+    container_name: neo4j
+    environment:
+      NEO4J_AUTH: "neo4j/rubber-cuffs-radiator"  # user/pass
+    ports:
+      - "7474:7474"   # HTTP browser
+      - "7687:7687"   # Bolt driver
+    volumes:
+      - neo4j_data:/data
+
+  pipeline:
+    build: .                                 # uses the Dockerfile in this dir
+    container_name: llama-pipeline
+    depends_on:
+      - neo4j                                # waits for container start (not readiness)
+    environment:
+      # Pass your secrets with an .env file or inline:
+      OPENAI_API_KEY: "${OPENAI_API_KEY}"    # export OPENAI_API_KEY=sk-… before `docker compose up`
+      NEO4J_URL: "bolt://neo4j:7687"         # service name resolves via Docker network
+      NEO4J_PASSWORD: "rubber-cuffs-radiator"
+    volumes:
+      # Mount your data & config into the workspace
+      - ./data:/workspace/data               # e.g. data/article.txt lives here
+      - ./config:/workspace/config:ro
+    command: >                               # run the script automatically
+      python llama_relik.py /workspace/data/article.txt
+    restart: on-failure
+
+volumes:
+  neo4j_data:
+
